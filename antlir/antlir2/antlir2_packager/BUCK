@@ -93,7 +93,7 @@ feature.new(
         }),
         ":erofs-utils",
         ":btrfs-progs",
-        ":mountpoints",
+        "//antlir/antlir2/build_appliance:mountpoints",
     ],
     visibility = [],
 )
