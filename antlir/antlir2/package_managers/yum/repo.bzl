@@ -277,7 +277,7 @@ _repo = rule(
         "_download_bin": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:download",
+                default = "antlir//antlir/antlir2/package_managers/snapshot:download",
             ),
         ),
         "_makecache": attrs.default_only(
@@ -288,7 +288,7 @@ _repo = rule(
         "_metadata_bin": attrs.default_only(
             attrs.exec_dep(
                 providers = [RunInfo],
-                default = "//antlir/antlir2/package_managers/snapshot:metadata",
+                default = "antlir//antlir/antlir2/package_managers/snapshot:metadata",
             ),
         ),
         "_rpm2extents": rpm2extents_attr,
