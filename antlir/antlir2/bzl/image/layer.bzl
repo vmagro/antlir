@@ -35,6 +35,7 @@ load(
 load("//antlir/antlir2/os:package.bzl", "get_default_flavor_for_package", "get_default_os_for_package")
 # @oss-disable[end= ]: load("//antlir/antlir2/os/facebook:package.bzl", "get_default_rou_for_package")
 load("//antlir/antlir2/package_managers/yum:repo.bzl", "YumRepoInfo", "YumRepoSetInfo")
+load("//antlir/antlir2/toolchain:defs.bzl", "Antlir2ToolchainInfo")
 load("//antlir/bzl:build_defs.bzl", "config", "get_visibility")
 load("//antlir/bzl:constants.bzl", "REPO_CFG")
 load("//antlir/bzl:internal_external.bzl", "is_facebook")
@@ -76,7 +77,7 @@ def _compile(
     """
     Compile features into a new image layer
     """
-    antlir2 = ctx.attrs.antlir2[RunInfo]
+    antlir2 = ctx.attrs.antlir2[Antlir2ToolchainInfo].antlir2
     parent_arg = layer_arg(parent, working_format, "--layer")
     if working_format == "btrfs":
         subvol_symlink = ctx.actions.declare_output(identifier, "subvol_symlink", has_content_based_path = False)
@@ -307,8 +308,9 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
 
     all_features = features[FeatureInfo].features
 
+    toolchain = ctx.attrs.antlir2[Antlir2ToolchainInfo]
     plugin_list = (ctx.attrs._plugins or []) + (ctx.plugins[FeaturePluginPluginKind] if FeaturePluginPluginKind in ctx.plugins else [])
-    all_plugins = {}
+    all_plugins = dict(toolchain.feature_plugins)
     for plugin in plugin_list:
         all_plugins[str(plugin.label.raw_target())] = plugin[FeaturePluginInfo]
 
@@ -471,6 +473,8 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
         # facts_db also holds the depgraph
         facts_db, topo_features = build_depgraph(
             ctx = ctx,
+            antlir2 = toolchain.antlir2,
+            analyze_feature = toolchain.analyze_feature,
             plugins = phase_plugins,
             features = features,
             extend_facts = extend_facts,
@@ -582,7 +586,7 @@ def _impl_with_features(features: ProviderCollection, *, ctx: AnalysisContext) -
     return providers
 
 _layer_attrs = {
-    "antlir2": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2:antlir2"),
+    "antlir2": attrs.toolchain_dep(default = "antlir//antlir/antlir2/toolchain:antlir2", providers = [Antlir2ToolchainInfo]),
     "build_appliance": attrs.option(
         attrs.exec_dep(providers = [BuildApplianceInfo]),
         default = None,
@@ -647,7 +651,6 @@ _layer_attrs = {
         attrs.dep(providers = [LayerInfo]),
         default = None,
     ),
-    "_analyze_feature": attrs.exec_dep(default = "antlir//antlir/antlir2/antlir2_depgraph_if:analyze"),
     "_binaries_require_repo": binaries_require_repo.optional_attr,
     "_dnf_auto_additional_repos": attrs.list(
         attrs.one_of(
