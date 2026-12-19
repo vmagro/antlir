@@ -16,6 +16,7 @@ flavor.dnf(
 
 http_archive(
     name = "build-appliance.tar.zst",
+    visibility = ["antlir//antlir/antlir2/build_appliance/..."],
     urls = select({
         "ovr_config//cpu:arm64": [
             "https://github.com/facebookincubator/antlir/releases/download/bootstrap-build-appliance-3/build-appliance-centos10-aarch64.tar.zst",
