@@ -546,6 +546,9 @@ URL:            https://github.com/facebookincubator/antlir
 # Appliance rootfses carry their own libraries and interpreters, and
 # none of them are dependencies of this package.
 %global __requires_exclude_from ^/usr/libexec/antlir/appliances/.*
+# The shipped DNF scripts also use this interpreter, but only inside
+# the appliance. Fedora hosts don't provide it (CentOS does).
+%global __requires_exclude ^/usr/libexec/platform-python$
 # Image builds run rootlessly and need btrfs-progs and the subordinate
 # id helpers on the host, whatever distribution the image itself is.
 Requires:       btrfs-progs, shadow-utils, util-linux, python3, git
@@ -627,7 +630,7 @@ Version: {version}
 Architecture: {deb_arch}
 Maintainer: Antlir <antlir@meta.com>
 Installed-Size: {size}
-Depends: btrfs-progs, uidmap, util-linux, python3, git, libc6, libcap2, libgcc-s1
+Depends: btrfs-progs, uidmap, util-linux, python3, git, libc6, libcap2, libgcc-s1, libstdc++6
 Section: devel
 Priority: optional
 Homepage: https://github.com/facebookincubator/antlir
