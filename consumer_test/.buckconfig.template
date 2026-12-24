@@ -43,6 +43,6 @@
 [build]
     execution_platforms = root//platforms:host
 
-# The one line that makes this repo's flavors visible to antlir core.
+# Name the cell explicitly: Antlir resolves this label from multiple cells.
 [antlir2]
-    flavors = //flavor:flavors
+    flavors = root//flavor:flavors

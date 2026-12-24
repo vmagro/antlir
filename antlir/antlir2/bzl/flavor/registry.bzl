@@ -10,7 +10,7 @@ A repo that takes antlir as a submodule defines its own registry with
 `flavors()` and points antlir at it once, in its root .buckconfig:
 
     [antlir2]
-        flavors = //flavor:flavors
+        flavors = root//flavor:flavors
 
 Core only knows the contract that target provides, never which flavors are
 in it.
@@ -20,8 +20,8 @@ _DEFAULT_REGISTRY = "antlir//antlir/antlir2/flavor:flavors"
 
 def flavors_registry() -> str:
     registry = native.read_root_config("antlir2", "flavors", _DEFAULT_REGISTRY)
-    if ":" not in registry or "[" in registry:
-        fail("[antlir2] flavors must be a target label like //flavor:flavors, not '{}'".format(registry))
+    if registry.find("//") <= 0 or ":" not in registry or "[" in registry:
+        fail("[antlir2] flavors must be a cell-qualified target label like root//flavor:flavors, not '{}'".format(registry))
     return registry
 
 def configured_flavor_alias() -> str:
