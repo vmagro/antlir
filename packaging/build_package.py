@@ -221,7 +221,17 @@ def stage_appliances(buck2: list[str], libexec: Path) -> None:
         # cp -a rather than shutil, because a rootfs has hardlinks and
         # symlinks that mean something and copying them as separate
         # files would change both the size and the contents.
-        run(["cp", "-a", str(outputs[target]), str(appliances / name)])
+        appliance = appliances / name
+        run(["cp", "-a", str(outputs[target]), str(appliance)])
+        # These are mounted as image rootfses, but the package also puts
+        # them directly on the host filesystem. Do not install image
+        # executables with host setuid/setgid or writable-by-others bits,
+        # and never preserve file capabilities from the image.
+        run(["chmod", "-R", "a-s,go-w", str(appliance)])
+        for path in appliance.rglob("*"):
+            if not path.is_symlink() and path.is_file():
+                if "security.capability" in os.listxattr(path):
+                    os.removexattr(path, "security.capability")
 
 
 def payload_digest(root: Path) -> str:
@@ -572,6 +582,8 @@ cp -a {destdir}/. %{{buildroot}}/
                 f"_rpmdir {out}",
                 "--define",
                 "_rpmfilename %%{NAME}-%%{VERSION}-%%{RELEASE}.%%{ARCH}.rpm",
+                "--define",
+                "_binary_payload w6.zstdio",
                 "--target",
                 arch,
                 str(spec),
