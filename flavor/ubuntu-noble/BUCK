@@ -1,4 +1,4 @@
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "shipped_appliance")
 load("//antlir/bzl:build_defs.bzl", "http_archive")
 
 http_archive(
@@ -9,8 +9,12 @@ http_archive(
     sha256 = "34ffef85717dcf1e6de5277202f2f4b3dbdc14b5f419677fec6f6576cfbb6542",
 )
 
-build_appliance(
+shipped_appliance(
     name = "build-appliance",
-    src = ":build-appliance.tar.zst",
+    libexec_name = "ubuntu-noble",
+    src = select({
+        "ovr_config//cpu:arm64": "//antlir/antlir2/build_appliance:ubuntu-noble.dir",
+        "ovr_config//cpu:x86_64": ":build-appliance.tar.zst",
+    }),
     visibility = ["PUBLIC"],
 )

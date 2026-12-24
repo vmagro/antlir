@@ -145,24 +145,4 @@ jobs:
           set -euo pipefail
           echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
           cd "$RUNNER_TEMP/consumer_test"
-          assert_flavor() {
-            out="$(./buck2 build "$1" --show-simple-output)"
-            cat "$out"
-            grep -qx "$2" "$out"
-            grep -qx "$3" "$out"
-          }
-          # A flavor antlir has never heard of, through the registry's own
-          # transition and configured alias.
-          assert_flavor //images:fedora45 fedora45 'root//flavor:fedora45'
-          # A standard flavor through the old default_os transition, which
-          # has to find it in this repo's registry.
-          assert_flavor //images:centos9 centos9 'antlir//flavor/centos9:centos9'
-          # Nobody configured this one, so antlir2's :none decides even
-          # though this registry never listed it.
-          assert_flavor //images:flavor none 'antlir//antlir/antlir2/flavor:none'
-          # The real test: an image built from that flavor's own repos has
-          # to actually be Fedora inside.
-          dir="$(./buck2 build //images:fedora.dir --show-simple-output)"
-          cat "$dir/etc/os-release"
-          grep -qx 'ID=fedora' "$dir/etc/os-release"
-          grep -qx 'VERSION_ID=45' "$dir/etc/os-release"
+          bash verify.sh

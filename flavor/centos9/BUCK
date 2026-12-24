@@ -2,7 +2,7 @@ load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
 load("//antlir/bzl:build_defs.bzl", "buck_genrule", "http_archive")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "shipped_appliance")
 load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo_set")
 
 repo_set(
@@ -44,8 +44,9 @@ http_archive(
 # flavors work. The .layer below rebuilds the next appliance (packaged
 # as build-appliance.impl.tar.zst for upload); it provides LayerInfo,
 # not BuildApplianceInfo, so it cannot be what this name refers to.
-build_appliance(
+shipped_appliance(
     name = "build-appliance",
+    libexec_name = "centos9",
     src = ":build-appliance.tar.zst",
     visibility = ["PUBLIC"],
 )

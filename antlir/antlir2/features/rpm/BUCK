@@ -42,8 +42,9 @@ antlir2_binary(
     ],
 )
 
-rust_binary(
+antlir2_binary(
     name = "initial-facts",
+    libexec_name = "rpm-initial-facts",
     srcs = [
         "initial_facts.py",
         "initial_facts.rs",

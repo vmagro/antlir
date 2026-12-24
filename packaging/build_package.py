@@ -33,7 +33,6 @@ does where dotslash is spelled `dotslash-oss buck2`.
 
 import argparse
 import hashlib
-import io
 import json
 import os
 import platform
@@ -66,8 +65,10 @@ BINARIES = {
     "antlir//antlir/antlir2/antlir2_receive:antlir2-receive": "antlir2-receive",
     "antlir//antlir/antlir2/appliance_vm:runner": "appliance-vm-runner",
     "antlir//antlir/antlir2/container_subtarget:run": "container-run",
+    "antlir//antlir/antlir2/features/apt:initial-facts": "apt-initial-facts",
     "antlir//antlir/antlir2/features/apt:plan": "apt-plan",
     "antlir//antlir/antlir2/features/extract:extract-analyze": "extract-analyze",
+    "antlir//antlir/antlir2/features/rpm:initial-facts": "rpm-initial-facts",
     "antlir//antlir/antlir2/features/rpm:plan": "rpm-plan",
     "antlir//antlir/antlir2/genrule_in_image:genrule_in_image": "genrule-in-image",
     "antlir//antlir/antlir2/hoist:hoist": "hoist",
@@ -177,15 +178,13 @@ def stage_binary(src: Path, libexec: Path, name: str, strip: bool) -> None:
 # them where the package installed them, so a project never downloads,
 # unpacks or copies one into its buck-out.
 #
-# There are two bootstrap appliances rather than one per operating
-# system, because a real appliance depends on the repos a project
-# chose and the package can't know those. The bootstrap for a package
-# manager builds that project's real appliance instead; see
-# build_appliance_from_repos. The packager appliances don't have that
-# problem, since packaging an image doesn't care which OS is inside it.
+# Ship the default flavor appliances as well as the two packagers.
+# Consumers can share these while choosing their own image repositories.
 APPLIANCES = {
-    "antlir//antlir/antlir2/build_appliance:bootstrap-rpm.dir": "bootstrap-rpm",
-    "antlir//antlir/antlir2/build_appliance:bootstrap-deb.dir": "bootstrap-deb",
+    **{
+        f"antlir//flavor/{flavor}:build-appliance.installed-dir": flavor
+        for flavor in ("centos9", "centos10", "debian-trixie", "ubuntu-noble", "ubuntu-stonking")
+    },
     "antlir//antlir/antlir2/antlir2_packager:packager-appliance.dir": "packager",
     "antlir//antlir/antlir2/antlir2_packager:packager-appliance-ubuntu-noble.dir": "packager-ubuntu-noble",
 }
@@ -199,10 +198,10 @@ def check_appliance_list() -> None:
     that isn't staged here would only fail in somebody else's build.
     """
     found = set()
-    for buck in ROOT.glob("antlir/**/BUCK"):
+    for buck in [*ROOT.glob("antlir/**/BUCK"), *ROOT.glob("flavor/*/BUCK")]:
         found.update(
             re.findall(
-                r'antlir2_appliance\([^)]*?libexec_name = "([^"]+)"',
+                r'(?:antlir2_appliance|shipped_appliance)\([^)]*?libexec_name = "([^"]+)"',
                 buck.read_text(),
                 re.S,
             )
@@ -214,9 +213,7 @@ def check_appliance_list() -> None:
         )
 
 
-def stage_appliances(
-    buck2: list[str], libexec: Path, version: str, commit: str
-) -> None:
+def stage_appliances(buck2: list[str], libexec: Path) -> None:
     outputs = buck_build(buck2, list(APPLIANCES))
     appliances = libexec / "appliances"
     appliances.mkdir(parents=True, exist_ok=True)
@@ -225,13 +222,20 @@ def stage_appliances(
         # symlinks that mean something and copying them as separate
         # files would change both the size and the contents.
         run(["cp", "-a", str(outputs[target]), str(appliances / name)])
-        # The bzl names one of these symlinks rather than the directory,
-        # so an upgrade in place changes the actions that mount the
-        # appliance. Normally it's the commit, which a project already
-        # names as its external cell; the version covers a project that
-        # overrides [antlir2] libexec and says nothing else.
-        for suffix in {version, commit}:
-            (appliances / f"{name}-{suffix}").symlink_to(name)
+
+
+def payload_digest(root: Path) -> str:
+    """Include the contents of the package's tools and appliances in its pin."""
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        digest.update(os.fsencode(path.relative_to(root)) + b"\0")
+        digest.update(f"{path.lstat().st_mode:o}\0".encode())
+        if path.is_symlink():
+            digest.update(os.fsencode(os.readlink(path)) + b"\0")
+        elif path.is_file():
+            with path.open("rb") as file:
+                digest.update(hashlib.file_digest(file, "sha256").digest())
+    return digest.hexdigest()
 
 
 def stage_toolchain(buck2: list[str], libexec: Path, strip: bool) -> None:
@@ -383,15 +387,15 @@ def cell_files() -> list[Path]:
     return sorted(files)
 
 
-def stage_repo(lib: Path, version: str) -> str:
+def stage_repo(lib: Path, version: str, toolchain_digest: str) -> str:
     """The bzl cell at lib/antlir, and the commit it holds.
 
     Buck2's external cells understand git and nothing else local, so
     the cell is a git working tree: buck2 clones it by commit, and a
     person can still read the bzl files where the package put them. The
-    commit is made with a fixed identity and date, which makes it a
-    function of the tree alone: rebuilding the same source gives a
-    consumer the same commit_hash, and changing a bzl file changes it.
+    commit uses a fixed identity and date. Its tree includes the digest of
+    the installed toolchain, so the pin changes when tools or appliances
+    change even if the cell files stay the same.
     """
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "antlir"
@@ -399,6 +403,7 @@ def stage_repo(lib: Path, version: str) -> str:
             dst = work / src.relative_to(ROOT)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+        (work / ".antlir-toolchain-sha256").write_text(toolchain_digest + "\n")
         env = dict(
             os.environ,
             GIT_AUTHOR_NAME="Antlir",
@@ -455,28 +460,16 @@ def stage_shims(lib: Path) -> str:
     return commit
 
 
-def stage_example(
-    share: Path, prefix: Path, commits: dict[str, str], version: str
-) -> None:
+def stage_example(share: Path, version: str) -> None:
     example = share / "example"
-    shutil.copytree(ROOT / "packaging" / "example", example)
-    # The buck2 this revision was built with, so the example stands on
-    # its own in an empty directory.
+    # Ship the same consumer inputs that the release workflow verifies, not
+    # a second example or any build outputs from a previous local run.
+    shutil.copytree(
+        ROOT / "consumer_test",
+        example,
+        ignore=shutil.ignore_patterns(".buckconfig", "antlir2-out", "buck-out", "__pycache__"),
+    )
     shutil.copy2(ROOT / "buck2", example / "buck2")
-    replacements = {
-        "@ANTLIR_REPO@": str(prefix / "lib/antlir"),
-        "@ANTLIR_COMMIT@": commits["antlir"],
-        "@SHIMS_REPO@": str(prefix / "lib/buck2-shims-meta.git"),
-        "@SHIMS_COMMIT@": commits["shims"],
-    }
-    for path in example.rglob("*"):
-        if path.is_file():
-            text = path.read_text()
-            for key, value in replacements.items():
-                text = text.replace(key, value)
-            path.write_text(text)
-    # The same settings on their own, for a project that already exists.
-    (share / "antlir.buckconfig").write_text((example / ".buckconfig").read_text())
     (share / "version").write_text(version + "\n")
     for name in ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE"):
         if (ROOT / name).exists():
@@ -492,11 +485,16 @@ def stage(
     lib = installed / "lib"
     share = installed / "share" / "antlir"
     stage_toolchain(buck2, libexec, strip)
-    # The repository comes before the appliances, because each appliance
-    # is symlinked under the commit a project will name as its cell.
-    commits = {"antlir": stage_repo(lib, version), "shims": stage_shims(lib)}
-    stage_appliances(buck2, libexec, version, commits["antlir"])
-    stage_example(share, prefix, commits, version)
+    stage_appliances(buck2, libexec)
+    commits = {
+        "antlir": stage_repo(lib, version, payload_digest(libexec)),
+        "shims": stage_shims(lib),
+    }
+    # The rules use a versioned symlink so the action changes on upgrade.
+    for name in APPLIANCES.values():
+        for suffix in {version, commits["antlir"]}:
+            (libexec / "appliances" / f"{name}-{suffix}").symlink_to(name)
+    stage_example(share, version)
     return commits
 
 
@@ -540,7 +538,7 @@ URL:            https://github.com/facebookincubator/antlir
 %global __requires_exclude_from ^/usr/libexec/antlir/appliances/.*
 # Image builds run rootlessly and need btrfs-progs and the subordinate
 # id helpers on the host, whatever distribution the image itself is.
-Requires:       btrfs-progs, shadow-utils, util-linux, python3, git, watchman
+Requires:       btrfs-progs, shadow-utils, util-linux, python3, git
 
 %description
 Antlir builds operating system images with buck2. This package holds
@@ -582,33 +580,23 @@ cp -a {destdir}/. %{{buildroot}}/
     return out / f"antlir-{version}-{release}.{arch}.rpm"
 
 
-def _deb_ar(members: list[tuple[str, bytes]]) -> bytes:
-    out = io.BytesIO()
-    out.write(b"!<arch>\n")
-    for name, data in members:
-        header = (
-            f"{name + '/':<16}{'0':<12}{'0':<6}{'0':<6}{'100644':<8}{len(data):<10}`\n"
-        )
-        out.write(header.encode())
-        out.write(data)
-        if len(data) % 2:
-            out.write(b"\n")
-    return out.getvalue()
+def _root_owner(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    return info
 
 
-def _tar_bytes(entries) -> bytes:
-    out = io.BytesIO()
-    # dpkg rejects the PAX headers Python writes by default.
-    with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.GNU_FORMAT) as tar:
-        for name, path, data in entries:
-            if path is not None:
-                tar.add(path, arcname=name, recursive=False)
-            else:
-                info = tarfile.TarInfo(name)
-                info.size = len(data)
-                info.mode = 0o644
-                tar.addfile(info, io.BytesIO(data))
-    return out.getvalue()
+def _deb_tar(path: Path, root: Path, entries) -> None:
+    # Stream to disk: the appliance rootfses are large. The Debian payload
+    # must install as root, not as whichever runner built the packages.
+    with tarfile.open(path, "w:gz", format=tarfile.GNU_FORMAT, compresslevel=6) as tar:
+        for entry in entries:
+            tar.add(
+                entry,
+                arcname=f"./{entry.relative_to(root)}",
+                recursive=False,
+                filter=_root_owner,
+            )
 
 
 def make_deb(destdir: Path, out: Path, version: str, arch: str) -> Path:
@@ -627,7 +615,7 @@ Version: {version}
 Architecture: {deb_arch}
 Maintainer: Antlir <antlir@meta.com>
 Installed-Size: {size}
-Depends: btrfs-progs, uidmap, util-linux, python3, git, watchman, libc6
+Depends: btrfs-progs, uidmap, util-linux, python3, git, libc6, libcap2, libgcc-s1
 Section: devel
 Priority: optional
 Homepage: https://github.com/facebookincubator/antlir
@@ -641,32 +629,25 @@ Description: Prebuilt antlir2 and the bzl files that drive it
  the installed binaries from /usr/libexec/antlir, so building an image
  never compiles antlir itself. /usr/share/antlir/example is a project
  that does exactly that.
-""".encode()
-    md5s = []
-    for path, installed in files_under(destdir):
-        if path.is_file() and not path.is_symlink():
-            md5s.append(
-                f"{hashlib.md5(path.read_bytes()).hexdigest()}  {installed.lstrip('/')}"
-            )
-    control_tar = _tar_bytes(
-        [
-            ("./control", None, control),
-            ("./md5sums", None, ("\n".join(md5s) + "\n").encode()),
-        ]
-    )
-    data_tar = _tar_bytes(
-        [("." + installed, path, None) for path, installed in files_under(destdir)]
-    )
+"""
     name = out / f"antlir_{version}_{deb_arch}.deb"
-    name.write_bytes(
-        _deb_ar(
-            [
-                ("debian-binary", b"2.0\n"),
-                ("control.tar.gz", control_tar),
-                ("data.tar.gz", data_tar),
-            ]
-        )
-    )
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        work = Path(tmp)
+        (work / "debian-binary").write_text("2.0\n")
+        (work / "control").write_text(control)
+        with (work / "md5sums").open("w") as manifest:
+            for path, installed in files_under(destdir):
+                if not path.is_symlink() and path.is_file():
+                    # Debian expects MD5 here as a file checksum, not for trust.
+                    with path.open("rb") as file:
+                        checksum = hashlib.file_digest(
+                            file, lambda: hashlib.md5(usedforsecurity=False)
+                        ).hexdigest()
+                    print(f"{checksum}  {installed.lstrip('/')}", file=manifest)
+        _deb_tar(work / "control.tar.gz", work, [work / "control", work / "md5sums"])
+        _deb_tar(work / "data.tar.gz", destdir, (p for p, _ in files_under(destdir)))
+        run(["ar", "qcD", "package.deb", "debian-binary", "control.tar.gz", "data.tar.gz"], cwd=work)
+        (work / "package.deb").replace(name)
     return name
 
 

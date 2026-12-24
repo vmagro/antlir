@@ -223,6 +223,10 @@ _NOBLE_TARGET_COMPATIBILITY = internal_external(
 
 image.layer(
     name = "packager-appliance-ubuntu-noble.layer",
+    build_appliance = internal_external(
+        fb = None,
+        oss = "antlir//flavor/debian-trixie:build-appliance",
+    ),
     default_os = "ubuntu-noble",
     features = [
         ":build-appliance-features",

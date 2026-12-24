@@ -1,4 +1,4 @@
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "shipped_appliance")
 load("//antlir/bzl:build_defs.bzl", "http_archive")
 
 http_archive(
@@ -18,8 +18,9 @@ http_archive(
     }),
 )
 
-build_appliance(
+shipped_appliance(
     name = "build-appliance",
+    libexec_name = "debian-trixie",
     src = ":build-appliance.tar.zst",
     visibility = ["PUBLIC"],
 )

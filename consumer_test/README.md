@@ -1,15 +1,21 @@
-# Mocked consumer repo
+# Mocked Antlir2 consumer
 
-This directory isn't part of antlir. CI moves it out of the checkout,
-generates a `.buckconfig` that takes antlir as an external git cell pinned
-to the exact commit under test, and builds it there.
+This is a standalone Buck2 project. It defines Fedora 45 and its RPM repository without making Antlir core aware of Fedora. The test checks the configured Fedora, CentOS and `none` flavors, then builds a Fedora image and reads its `/etc/os-release`.
 
-That separation is the point. Fedora 45 exists only here, with real repos and a real image that CI builds and inspects, so anything in
-antlir core that needs to know a flavor's name in advance will fail this
-build rather than quietly working because the flavor happened to live in
-the same repo. The toolchains and platforms are copied from antlir's public
-tree, the way a real consumer would start from that template.
+## Use a release package (no Antlir compilation)
 
-Keep this commit on top of the stack and add core features underneath it.
-Exporting it as a pull request is annoying enough that we don't want to
-redo that every time the consumer surface grows.
+Install the Antlir RPM or DEB from a [GitHub release](https://github.com/facebookincubator/antlir/releases). On a host with Btrfs, DotSlash, subordinate UID/GID mappings and a delegated cgroup:
+
+```bash
+cp -a /usr/share/antlir/example ~/antlir-example
+cd ~/antlir-example
+python3 configure.py
+mkdir -p antlir2-out
+bash verify.sh --prebuilt
+```
+
+`configure.py` pins the installed Antlir and shim cells by their local Git revisions and uses a toolchain cell without Rust or C++. The build uses the binaries, plugins and CentOS appliance from the package. It still downloads Fedora packages to build the new image. If testing an extracted or staged package outside `/usr`, pass its prefix (the directory containing `lib/` and `libexec/`) to `configure.py --prefix`.
+
+## Test from source
+
+The source CI job copies this directory out of the checkout, renders `.buckconfig.template` with the exact Antlir Git revision under test, and copies the checkout's `buck2` launcher. From there it runs `bash verify.sh`. Both modes use the same image targets and assertions.

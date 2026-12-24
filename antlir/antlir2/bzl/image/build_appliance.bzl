@@ -40,7 +40,7 @@ _installed_build_appliance = rule(
     },
 )
 
-def antlir2_appliance(*, name: str, libexec_name: str, src: str, **kwargs):
+def antlir2_appliance(*, name: str, libexec_name: str, src, **kwargs):
     """An appliance that ships in the installed antlir2 package.
 
     In this repo `src` is what builds or downloads the rootfs, the way
@@ -133,3 +133,14 @@ _with_mountpoints = rule(
 # //antlir/antlir2/build_appliance:mountpoints instead, and this copy
 # goes away once the bootstraps are rebuilt from those features.
 appliance_with_mountpoints = rule_with_default_target_platform(_with_mountpoints)
+
+def shipped_appliance(*, name: str, libexec_name: str, src, visibility: list[str]):
+    """An OSS appliance from a pinned rootfs in source builds, or the release package."""
+    # Leave source builds alone. Prepare the read-only mountpoints only when
+    # building the appliance directory that goes into an installed package.
+    appliance_with_mountpoints(
+        name = name + ".installed-dir",
+        src = src,
+        visibility = [],
+    )
+    antlir2_appliance(name = name, libexec_name = libexec_name, src = src, visibility = visibility)

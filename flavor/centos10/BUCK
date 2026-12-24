@@ -1,5 +1,5 @@
 load("//antlir/antlir2/bzl/flavor:defs.bzl", "flavor")
-load("//antlir/antlir2/bzl/image:build_appliance.bzl", "build_appliance")
+load("//antlir/antlir2/bzl/image:build_appliance.bzl", "shipped_appliance")
 load("//antlir/antlir2/bzl/image:defs.bzl", "image")
 load("//antlir/antlir2/bzl/package:defs.bzl", "package")
 load("//antlir/antlir2/package_managers/yum:repo.bzl", "repo", "repo_set")
@@ -31,8 +31,9 @@ http_archive(
     }),
 )
 
-build_appliance(
+shipped_appliance(
     name = "build-appliance",
+    libexec_name = "centos10",
     src = ":build-appliance.tar.zst",
     visibility = ["PUBLIC"],
 )

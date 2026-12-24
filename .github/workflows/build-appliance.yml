@@ -1,47 +1,34 @@
 name: build-appliance
 
-# Build the antlir2 bootstrap build appliances as `.tar.zst` files
-# containing exactly the contents of a root filesystem (no wrapping
-# directory).
-#
-# The rootfs is created from scratch directly on the GitHub-hosted
-# runner: debootstrap for the apt-based distros, and `dnf --installroot`
-# for RPM distros. CentOS 9 and 10 are the RPM variants for now, and
-# both use dnf4. A future self-hosting mode (rebuilding the appliance
-# with antlir using the previous appliance, as in prod's
-# fbcode//antlir/antlir2/facebook/images/build_appliance/defs.bzl `impl()`)
-# can be added once there is a previous appliance and a way to test it.
-#
-# The variants and all of the package-manager-specific work live in
-# antlir/antlir2/build_appliance/github_bootstrap.py, which also prints
-# the matrix below.
-# Adding a variant means adding it there; this workflow only runs the
-# jobs, preserves the tarballs as artifacts, and attaches them to a
-# release when one triggers the build. The job summary prints each
-# tarball's SHA-256, which is what the flavor needs to pin.
-
+# Build the bootstrap rootfs tarballs and the installable Antlir toolchain
+# packages. The bootstrap variants and their package-manager setup are defined
+# by github_bootstrap.py. The toolchain is built natively once per architecture
+# and packaged as both an RPM and a DEB.
 on:
   workflow_dispatch:
   release:
-    # Build on release creation and attach the tarballs to that same release.
     types: [published]
   push:
     branches:
       - "**"
-    # Run on any branch push that touches this workflow, the script, or
-    # the dnf configuration the script installs, so changes are exercised
-    # before a release needs the artifacts. (A `paths:` filter in the same
-    # `push:` block would also gate tag pushes, so there is no separate
-    # tag trigger here -- publishing a release builds via the `release`
-    # trigger above.)
+    # Publishing a release triggers the complete workflow regardless of paths.
     paths:
       - ".github/workflows/build-appliance.yml"
+      - ".buckconfig"
+      - "buck2"
+      - "consumer_test/**"
+      - "packaging/**"
+      - "toolchains/**"
       - "antlir/antlir2/build_appliance/github_bootstrap.py"
       - "antlir/antlir2/package_managers/dnf/build_appliance/dnf.antlir.conf"
       - "antlir/antlir2/package_managers/dnf/build_appliance/empty-versionlock.json"
 
 permissions:
-  contents: write # attach assets to the triggering release
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   matrix:
@@ -52,11 +39,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Compute build matrix
         id: matrix
         run: |
-          set -euo pipefail
           include="$(antlir/antlir2/build_appliance/github_bootstrap.py matrix)"
           echo "include=$include" >> "$GITHUB_OUTPUT"
 
@@ -71,6 +59,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Build bootstrap appliance
         id: appliance
@@ -78,7 +68,6 @@ jobs:
           VARIANT: ${{ matrix.variant }}
           ARCH: ${{ matrix.arch }}
         run: |
-          set -euo pipefail
           antlir/antlir2/build_appliance/github_bootstrap.py build \
             --variant "$VARIANT" \
             --arch "$ARCH" \
@@ -86,21 +75,209 @@ jobs:
             --output-dir "$GITHUB_WORKSPACE" \
             --install-host-tools
 
-      # Workflow artifacts are only for inspecting a run, so they use the
-      # repository's retention default. The release step below is what
-      # preserves a tarball permanently.
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.appliance.outputs.artifact_name }}
-          path: |
-            ${{ steps.appliance.outputs.tarball }}
+          path: ${{ steps.appliance.outputs.tarball }}
           if-no-files-found: error
+          compression-level: 0
 
-      - name: Attach tarball to the triggering release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v3
+  package:
+    name: Build Antlir RPM and DEB (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7
         with:
-          files: |
-            ${{ steps.appliance.outputs.tarball }}
-          fail_on_unmatched_files: true
+          persist-credentials: false
+          submodules: recursive
+      - uses: facebook/install-dotslash@latest
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y btrfs-progs clang g++ libcap-dev libclang-dev pkg-config rpm uidmap
+
+      # Packaging builds the bundled appliances. Like ci.yml, give Buck a
+      # Btrfs working volume and a cgroup writable by the rootless builder.
+      - name: Set up rootless image builds
+        run: |
+          sudo mkdir -p /sys/fs/cgroup/antlir2
+          sudo chown "$(id -u):$(id -g)" \
+            /sys/fs/cgroup/antlir2 \
+            /sys/fs/cgroup/antlir2/cgroup.procs \
+            /sys/fs/cgroup/antlir2/cgroup.threads \
+            /sys/fs/cgroup/antlir2/cgroup.subtree_control
+          truncate -s 16G "$RUNNER_TEMP/antlir2-out.btrfs"
+          sudo mkfs.btrfs -f "$RUNNER_TEMP/antlir2-out.btrfs"
+          mkdir -p antlir2-out
+          sudo mount -o loop,user_subvol_rm_allowed "$RUNNER_TEMP/antlir2-out.btrfs" antlir2-out
+          sudo chown "$(id -u):$(id -g)" antlir2-out
+          if ! grep -q "^$(id -un):" /etc/subuid; then
+            sudo usermod --add-subuids 100000-165535 "$(id -un)"
+          fi
+          if ! grep -q "^$(id -un):" /etc/subgid; then
+            sudo usermod --add-subgids 100000-165535 "$(id -un)"
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build packages
+        run: |
+          # Buck's daemon inherits the cgroup and reads the watcher setting
+          # at startup, so do both before the first Buck invocation.
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
+          printf '\n[buck2]\nfile_watcher = fs_hash_crawler\n' >> .buckconfig
+
+          # Use the same version for both formats. Non-version release tags
+          # (for example, bootstrap-build-appliance-3) still get packages.
+          # Derive the fallback from the commit so retries keep asset names.
+          date="$(git show -s --format=%cs HEAD)"
+          release="${date//-/}.${GITHUB_SHA:0:7}"
+          version="0.0.0+${release}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^v?([0-9]+(\.[0-9]+)*)(-([0-9A-Za-z][0-9A-Za-z.-]*))?(\+([0-9A-Za-z][0-9A-Za-z.-]*))?$ ]]; then
+            version="${BASH_REMATCH[1]}"
+            prerelease="${BASH_REMATCH[4]}"
+            metadata="${BASH_REMATCH[6]}"
+            [[ -z "$prerelease" ]] || version+="~${prerelease//-/.}"
+            [[ -z "$metadata" ]] || version+="+${metadata//-/.}"
+          fi
+          out="$RUNNER_TEMP/antlir-package"
+          python3 packaging/build_package.py \
+            --format rpm --format deb \
+            --version "$version" --release "$release" --out "$out"
+          shopt -s nullglob
+          rpms=("$out"/*.rpm)
+          debs=("$out"/*.deb)
+          if [[ ${#rpms[@]} != 1 || ${#debs[@]} != 1 ]]; then
+            echo 'Expected exactly one RPM and one DEB' >&2
+            exit 1
+          fi
+          ls -lh "${rpms[@]}" "${debs[@]}"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: antlir-package-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/antlir-package/*.rpm
+            ${{ runner.temp }}/antlir-package/*.deb
+          if-no-files-found: error
+          compression-level: 0
+
+  consumer:
+    name: Detached consumer using installed DEB (${{ matrix.arch }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      # No Antlir sources, build outputs, or compiler setup in this job.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /consumer_test/
+            /buck2
+          sparse-checkout-cone-mode: false
+      - uses: facebook/install-dotslash@latest
+      - uses: actions/download-artifact@v7
+        with:
+          name: antlir-package-${{ matrix.arch }}
+          path: ${{ runner.temp }}/antlir-package
+
+      - name: Install Antlir
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cpio "$RUNNER_TEMP"/antlir-package/*.deb
+
+      - name: Copy consumer out of the checkout and set up rootless image builds
+        run: |
+          cp -a consumer_test "$RUNNER_TEMP/consumer_test"
+          cp -a buck2 "$RUNNER_TEMP/consumer_test/buck2"
+          cd "$RUNNER_TEMP/consumer_test"
+          sudo mkdir -p /sys/fs/cgroup/antlir2
+          sudo chown "$(id -u):$(id -g)" \
+            /sys/fs/cgroup/antlir2 \
+            /sys/fs/cgroup/antlir2/cgroup.procs \
+            /sys/fs/cgroup/antlir2/cgroup.threads \
+            /sys/fs/cgroup/antlir2/cgroup.subtree_control
+          truncate -s 8G "$RUNNER_TEMP/antlir2-out.btrfs"
+          sudo mkfs.btrfs -f "$RUNNER_TEMP/antlir2-out.btrfs"
+          mkdir -p antlir2-out
+          sudo mount -o loop,user_subvol_rm_allowed "$RUNNER_TEMP/antlir2-out.btrfs" antlir2-out
+          sudo chown "$(id -u):$(id -g)" antlir2-out
+          if ! grep -q "^$(id -un):" /etc/subuid; then
+            sudo usermod --add-subuids 100000-165535 "$(id -un)"
+          fi
+          if ! grep -q "^$(id -un):" /etc/subgid; then
+            sudo usermod --add-subgids 100000-165535 "$(id -un)"
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build consumer images using only installed Antlir
+        run: |
+          echo $$ | sudo tee /sys/fs/cgroup/antlir2/cgroup.procs > /dev/null
+          cd "$RUNNER_TEMP/consumer_test"
+          python3 configure.py --prefix /usr
+          bash verify.sh --prebuilt
+
+  rpm-smoke:
+    name: Install RPM on Fedora (${{ matrix.arch }})
+    needs: package
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: antlir-package-${{ matrix.arch }}
+          path: ${{ runner.temp }}/antlir-package
+
+      # Ubuntu does not resolve RPM dependencies. Use a native-architecture
+      # Fedora userspace, without granting the container extra privileges.
+      - name: Install with DNF and check the installed executable
+        run: |
+          rpms=("$RUNNER_TEMP"/antlir-package/*.rpm)
+          docker run --rm --volume "${rpms[0]}:/tmp/antlir.rpm:ro" fedora:45 \
+            bash -euc 'dnf -y install /tmp/antlir.rpm; /usr/libexec/antlir/antlir2 --help > /dev/null'
+
+  publish:
+    name: Attach verified assets to the release
+    if: github.event_name == 'release' && github.event.action == 'published'
+    needs: [build, consumer, rpm-smoke]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Upload to the triggering release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd "$RUNNER_TEMP/release-assets"
+          gh release upload --repo "$GITHUB_REPOSITORY" --clobber -- \
+            "$RELEASE_TAG" */*.tar.zst antlir-package-*/*.rpm antlir-package-*/*.deb
