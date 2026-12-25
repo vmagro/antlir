@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   buck:
-    runs-on: 16-core-ubuntu
+    runs-on: ${{ github.repository == 'facebookincubator/antlir' && '16-core-ubuntu' || 'ubuntu-26.04' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,7 +69,7 @@ jobs:
         run: |
           # Each OS builds its real appliance from its repos now, on top of
           # the images the tests themselves make.
-          truncate -s 16G "$RUNNER_TEMP/antlir2-out.btrfs"
+          truncate -s 128G "$RUNNER_TEMP/antlir2-out.btrfs"
           sudo mkfs.btrfs -f "$RUNNER_TEMP/antlir2-out.btrfs"
           mkdir -p antlir2-out
           sudo mount -o loop,user_subvol_rm_allowed "$RUNNER_TEMP/antlir2-out.btrfs" antlir2-out
@@ -90,7 +90,7 @@ jobs:
             --exclude disabled \
   consumer:
     name: mocked consumer repo
-    runs-on: 16-core-ubuntu
+    runs-on: ${{ github.repository == 'facebookincubator/antlir' && '16-core-ubuntu' || 'ubuntu-26.04' }}
     steps:
       - uses: actions/checkout@v7
       - uses: facebook/install-dotslash@latest

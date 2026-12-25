@@ -56,7 +56,12 @@ cxx_library(
         "-D_FILE_OFFSET_BITS=64",
         "-isystem$(location :src[libcap/include])",
         "-isystem$(location :src[libcap/include])/uapi",
-    ],
+    ] + select({
+        # Rust links this static archive without the compiler runtime that
+        # supplies the Arm outlined atomics. Emit inline atomics instead.
+        "ovr_config//cpu:arm64": ["-mno-outline-atomics"],
+        "DEFAULT": [],
+    }),
     exported_preprocessor_flags = ["-isystem$(location :src[libcap/include])"],
     preferred_linkage = "static",
     visibility = ["PUBLIC"],
