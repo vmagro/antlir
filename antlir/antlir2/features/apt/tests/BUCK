@@ -257,6 +257,7 @@ fi
 
 image.layer(
     name = "local-debs-installed",
+    default_os = "debian-trixie",
     features = [
         feature.apt_install(
             packages = [
@@ -323,6 +324,7 @@ test_on_all_flavors(
 
 image.layer(
     name = "local-deb-scripts-removed",
+    default_os = "debian-trixie",
     features = [
         feature.apt_remove(
             packages = [
@@ -356,6 +358,8 @@ test_on_all_flavors(
 # come from the image itself
 package.tar(
     name = "local-debs-installed.tar",
+    # Package the same Trixie fixture whose facts the test compares below.
+    default_os = "debian-trixie",
     dot_meta = False,
     layer = ":local-debs-installed",
 )
@@ -369,6 +373,7 @@ image.prebuilt(
 
 image.layer(
     name = "local-debs-prebuilt-child",
+    default_os = "debian-trixie",
     features = [feature.apt_remove(packages = ["antlir2-scripts"])],
     parent_layer = ":local-debs-prebuilt",
 )

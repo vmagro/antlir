@@ -6,6 +6,10 @@ load("//antlir/bzl:internal_external.bzl", "internal_external")
 
 oncall("antlir")
 
+# The OSS test repos do not carry this nginx module stream. The direct
+# in-image checks must have the same exclusion as the facts checks.
+_MODULE_TEST_LABELS = internal_external(fb = [], oss = ["disabled"])
+
 # antlir doesn't have any way to create synthetic modularity, so we just use an
 # existing module (which also happens to be the only one that people care about
 # internally)
@@ -24,15 +28,13 @@ unconfigured = test_rpms(
         "//antlir/antlir2/features/rpm/tests:test-deps",
         feature.rpms_install(rpms = ["nginx"]),
     ],
-    labels = internal_external(
-        fb = [],
-        oss = ["disabled"],
-    ),
+    labels = _MODULE_TEST_LABELS,
 )
 
 image_sh_test(
     name = "unconfigured-module-unknown",
     layer = unconfigured,
+    labels = _MODULE_TEST_LABELS,
     test = "test-module-unknown.sh",
 )
 
@@ -49,16 +51,14 @@ specific_stream = test_rpms(
         ),
         feature.rpms_install(rpms = ["nginx"]),
     ],
-    labels = internal_external(
-        fb = [],
-        oss = ["disabled"],
-    ),
+    labels = _MODULE_TEST_LABELS,
 )
 
 image_sh_test(
     name = "specific-stream-module",
     layer = specific_stream,
     test = "test-module-nginx-1.22.sh",
+    labels = _MODULE_TEST_LABELS,
 )
 
 image.layer(
@@ -70,10 +70,7 @@ image.layer(
             stream = "1.22",
         ),
     ],
-    labels = internal_external(
-        fb = [],
-        oss = ["disabled"],
-    ),
+    labels = _MODULE_TEST_LABELS,
 )
 
 enable_then_install = test_rpms(
@@ -84,10 +81,7 @@ enable_then_install = test_rpms(
     features = [
         feature.rpms_install(rpms = ["nginx"]),
     ],
-    labels = internal_external(
-        fb = [],
-        oss = ["disabled"],
-    ),
+    labels = _MODULE_TEST_LABELS,
     parent_layer = ":enable-then-install-parent",
 )
 
@@ -95,4 +89,5 @@ image_sh_test(
     name = "enable-then-install-module",
     layer = enable_then_install,
     test = "test-module-nginx-1.22.sh",
+    labels = _MODULE_TEST_LABELS,
 )
