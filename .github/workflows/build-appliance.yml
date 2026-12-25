@@ -19,9 +19,9 @@ on:
       - "consumer_test/**"
       - "packaging/**"
       - "toolchains/**"
-      - "antlir/antlir2/build_appliance/github_bootstrap.py"
-      - "antlir/antlir2/package_managers/dnf/build_appliance/dnf.antlir.conf"
-      - "antlir/antlir2/package_managers/dnf/build_appliance/empty-versionlock.json"
+      - "third-party/**"
+      - "flavor/**"
+      - "antlir/**"
 
 permissions:
   contents: read
