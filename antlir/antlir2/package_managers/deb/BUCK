@@ -37,13 +37,20 @@ suite(
 
 suite(
     name = "noble",
-    architectures = [
-        "amd64",
-        # Noble does not have aarch64 packages
-    ],
+    # Ubuntu publishes Noble arm64 in the ports archive, not alongside amd64.
+    architectures = internal_external(
+        fb = ["amd64"],
+        oss = select({
+            "ovr_config//cpu:arm64": ["arm64"],
+            "DEFAULT": ["amd64"],
+        }),
+    ),
     archive_url = internal_external(
         fb = "https://mirror.facebook.net/ubuntu",
-        oss = "https://archive.ubuntu.com/ubuntu",
+        oss = select({
+            "ovr_config//cpu:arm64": "https://ports.ubuntu.com/ubuntu-ports",
+            "DEFAULT": "https://archive.ubuntu.com/ubuntu",
+        }),
     ),
     components = [
         "main",
